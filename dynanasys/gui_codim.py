@@ -187,25 +187,234 @@ class CodimPanel(Panel):
         sb.pack(side=tk.RIGHT, fill=tk.Y)
         self.codim_result.configure(state=tk.DISABLED)
 
-        # ---------------- 仍在规划中的 A2 ----------------
-        road = ttk.LabelFrame(f, text="仍在规划中")
-        road.pack(fill=tk.X, pady=(8, 0))
-        for label, desc, host, status in [
-              ("A2 · 随机分岔（P / D-bifurcation）",
-               "随机分岔分类：P-分岔（不变测度形态突变，MC 系综 KDE）、"
-               "D-分岔（Lyapunov 指数变号）、噪声诱导相变与随机 Hopf。",
-               "dynsys12 / 13（随机主线）", "规划中")]:
-            card = ttk.Frame(road)
-            card.pack(fill=tk.X, padx=6, pady=3)
-            ttk.Label(card, text=f"{label}  —  {desc}",
-                      foreground="#333", justify=tk.LEFT,
-                      wraplength=520).pack(anchor=tk.W)
-            rr = ttk.Frame(card)
-            rr.pack(anchor=tk.W)
-            ttk.Label(rr, text="宿主: ", foreground="#666").pack(side=tk.LEFT)
-            ttk.Label(rr, text=host, foreground="#1565c0").pack(side=tk.LEFT)
-            ttk.Label(rr, text="    状态: ", foreground="#666").pack(side=tk.LEFT)
-            ttk.Label(rr, text=status, foreground="#b71c1c").pack(side=tk.LEFT)
+        # ---------------- A2 · 随机分岔（已实现） ----------------
+        a2 = ttk.LabelFrame(
+            f, text="A2 · 随机分岔（P / D-bifurcation）（随机主线 · 已实现）")
+        a2.pack(fill=tk.X, pady=(8, 0))
+        ttk.Label(
+            a2,
+            text="D-bifurcation：最大 Lyapunov 指数 λ₁ 随参数变号的位置"
+                 "（Illinois 假位法精确定位 λ₁(p*)=0）；P-bifurcation：不变测度"
+                 "形状突变（Monte Carlo 系综直方图 + 双峰指示）。需在『建模』页"
+                 "解析含噪声的随机系统（dynsys12 / 13）。",
+            foreground="#333", justify=tk.LEFT, wraplength=600
+        ).pack(anchor=tk.W, padx=6, pady=(3, 0))
+
+        # 模式选择
+        self.a2_mode_var = tk.StringVar(value="D")
+        mfr = ttk.Frame(a2)
+        mfr.pack(anchor=tk.W, padx=6, pady=(2, 0))
+        ttk.Label(mfr, text="模式:").pack(side=tk.LEFT)
+        ttk.Radiobutton(mfr, text="D-bifurcation (λ₁ 变号)",
+                        variable=self.a2_mode_var, value="D").pack(
+            side=tk.LEFT, padx=(2, 8))
+        ttk.Radiobutton(mfr, text="P-bifurcation (测度突变)",
+                        variable=self.a2_mode_var, value="P").pack(
+            side=tk.LEFT, padx=(2, 8))
+
+        # 第一行: 参数 / 范围 / 初值
+        self.a2_param_var = tk.StringVar()
+        self.a2_range_var = tk.StringVar(value="0,6")
+        self.a2_ic_var = tk.StringVar()
+        a2r1 = ttk.Frame(a2)
+        a2r1.pack(anchor=tk.W, padx=6, pady=4)
+        ttk.Label(a2r1, text="分岔参数:").pack(side=tk.LEFT)
+        self.a2_param_cb = ttk.Combobox(a2r1, textvariable=self.a2_param_var,
+                                        width=12, state="readonly")
+        self.a2_param_cb.pack(side=tk.LEFT, padx=(2, 10))
+        ttk.Label(a2r1, text="范围(起,终):").pack(side=tk.LEFT)
+        ttk.Entry(a2r1, textvariable=self.a2_range_var, width=14).pack(
+            side=tk.LEFT, padx=(2, 10))
+        ttk.Label(a2r1, text="初值 IC(可空):").pack(side=tk.LEFT)
+        ttk.Entry(a2r1, textvariable=self.a2_ic_var, width=16).pack(
+            side=tk.LEFT, padx=(2, 10))
+
+        # 第二行: 扫描点数 / t_trans / t_win / dt
+        self.a2_n_var = tk.StringVar(value="20")
+        self.a2_tt_var = tk.StringVar(value="150")
+        self.a2_tw_var = tk.StringVar(value="250")
+        self.a2_dt_var = tk.StringVar(value="0.02")
+        a2r2 = ttk.Frame(a2)
+        a2r2.pack(anchor=tk.W, padx=6, pady=2)
+        ttk.Label(a2r2, text="扫描点数 N:").pack(side=tk.LEFT)
+        ttk.Entry(a2r2, textvariable=self.a2_n_var, width=6).pack(
+            side=tk.LEFT, padx=(2, 8))
+        ttk.Label(a2r2, text="t_trans:").pack(side=tk.LEFT)
+        ttk.Entry(a2r2, textvariable=self.a2_tt_var, width=6).pack(
+            side=tk.LEFT, padx=(2, 8))
+        ttk.Label(a2r2, text="t_win:").pack(side=tk.LEFT)
+        ttk.Entry(a2r2, textvariable=self.a2_tw_var, width=6).pack(
+            side=tk.LEFT, padx=(2, 8))
+        ttk.Label(a2r2, text="dt:").pack(side=tk.LEFT)
+        ttk.Entry(a2r2, textvariable=self.a2_dt_var, width=6).pack(
+            side=tk.LEFT, padx=(2, 8))
+
+        # 第三行: P 专用（统计量 / 记录变量 / MC 数 / 双峰阈值）
+        self.a2_stat_var = tk.StringVar(value="bimodal")
+        self.a2_rec_var = tk.StringVar(value="0")
+        self.a2_nmc_var = tk.StringVar(value="2500")
+        self.a2_thr_var = tk.StringVar(value="0.15")
+        a2r3 = ttk.Frame(a2)
+        a2r3.pack(anchor=tk.W, padx=6, pady=2)
+        ttk.Label(a2r3, text="P·统计量:").pack(side=tk.LEFT)
+        self.a2_stat_cb = ttk.Combobox(a2r3, textvariable=self.a2_stat_var,
+                                       width=9, state="readonly",
+                                       values=("bimodal", "var", "mean",
+                                               "skew", "kurt"))
+        self.a2_stat_cb.pack(side=tk.LEFT, padx=(2, 8))
+        ttk.Label(a2r3, text="P·记录变量:").pack(side=tk.LEFT)
+        ttk.Entry(a2r3, textvariable=self.a2_rec_var, width=8).pack(
+            side=tk.LEFT, padx=(2, 8))
+        ttk.Label(a2r3, text="P·MC 数:").pack(side=tk.LEFT)
+        ttk.Entry(a2r3, textvariable=self.a2_nmc_var, width=7).pack(
+            side=tk.LEFT, padx=(2, 8))
+        ttk.Label(a2r3, text="P·双峰阈值:").pack(side=tk.LEFT)
+        ttk.Entry(a2r3, textvariable=self.a2_thr_var, width=6).pack(
+            side=tk.LEFT, padx=(2, 8))
+
+        self.a2_run_btn = ttk.Button(
+            a2, text="运行 A2 随机分岔", command=self.on_a2_run)
+        self.a2_run_btn.pack(anchor=tk.W, padx=6, pady=(2, 6))
+        ttk.Label(
+            a2, text="提示：P-bifurcation 为 Monte Carlo 系综，耗时随 MC 数 /"
+                     "维数上升；D-bifurcation 为单条 λ₁ 曲线，轻量。",
+            foreground="#666", justify=tk.LEFT, wraplength=600
+        ).pack(anchor=tk.W, padx=6, pady=(0, 6))
+
+    # ------------------------------------------------------------------
+    # A2 · 随机分岔（P / D-bifurcation，GUI 接线）
+    # ------------------------------------------------------------------
+    def on_a2_run(self):
+        """A2 随机分岔：解析系统后启后台线程（D / P 两种模式）。"""
+        if not self.app._require_idle():
+            return
+        system = self.app.on_parse()
+        if system is None:
+            return
+        try:
+            mode = self.a2_mode_var.get()
+            pname = self.a2_param_cb.get().strip()
+            if not pname or pname not in system.params:
+                raise ValueError("请先在『建模』页解析系统并选择分岔参数")
+            lo, hi = self._cont_parse_range(self.a2_range_var.get())
+            ic_txt = self.a2_ic_var.get().strip()
+            ic = self.parse_guess(ic_txt, system.dim) if ic_txt \
+                else [0.0] * system.dim
+            n = int(round(float(self.a2_n_var.get())))
+            if n < 2:
+                raise ValueError("扫描点数 N 至少为 2")
+            if n > 200:
+                raise ValueError("扫描点数 N 过大(>200)，耗时过长")
+            tt = float(self.a2_tt_var.get())
+            tw = float(self.a2_tw_var.get())
+            dt = float(self.a2_dt_var.get())
+            if not (dt > 0):
+                raise ValueError("dt 必须为正")
+            if mode == "D":
+                cfg = {"mode": "D", "param": pname, "lo": lo, "hi": hi,
+                       "ic": ic, "n_scan": n, "t_trans": tt,
+                       "t_win": tw, "dt": dt}
+            else:
+                stat = self.a2_stat_var.get()
+                rec = self.a2_rec_var.get().strip()
+                try:
+                    rv = int(rec) if str(rec).lstrip("-").isdigit() \
+                        else system.variables.index(rec)
+                except Exception:
+                    rv = 0
+                nmc = int(round(float(self.a2_nmc_var.get())))
+                if nmc < 100:
+                    raise ValueError("P·MC 数至少为 100")
+                if nmc > 20000:
+                    raise ValueError("P·MC 数过大(>20000)")
+                thr = float(self.a2_thr_var.get())
+                cfg = {"mode": "P", "param": pname, "lo": lo, "hi": hi,
+                       "ic": ic, "stat": stat, "record_var": rv, "n": n,
+                       "n_mc": nmc, "t_trans": tt, "t_win": tw, "dt": dt,
+                       "bimodal_thresh": thr}
+        except ValueError as exc:
+            messagebox.showwarning("A2 随机分岔", str(exc))
+            return
+
+        self.app.token = CancelToken()          # 供顶部『停止』按钮中止
+        cfg["token"] = self.token
+        self.app._set_running(True)
+        self.a2_run_btn.configure(state=tk.DISABLED)
+        self.app._log("=" * 60)
+        self.app._log(f"[A2 随机分岔] 模式={mode}，扫描 {pname} ∈ "
+                      f"[{lo:g},{hi:g}] …")
+        self.app.worker = threading.Thread(target=self._run_a2,
+                                           args=(system, cfg), daemon=True)
+        self.app.worker.start()
+
+    def _run_a2(self, system, cfg):
+        """后台线程: 调用 sbifur 引擎，结果回传 msgq（复用 codim 显示通道）。"""
+        try:
+            from dynanasys import sbifur as _sb
+            if cfg["mode"] == "D":
+                res = _sb.D_bifurcation(
+                    system, cfg["param"], cfg["lo"], cfg["hi"], ic=cfg["ic"],
+                    n_scan=cfg["n_scan"], t_trans=cfg["t_trans"],
+                    t_win=cfg["t_win"], dt=cfg["dt"])
+                txt = _sb.format_report(system, d_res=res)
+                figs = self._a2_d_figs(res)
+            else:
+                res = _sb.P_bifurcation(
+                    system, cfg["param"], cfg["lo"], cfg["hi"], n=cfg["n"],
+                    stat=cfg["stat"], ic=cfg["ic"], n_mc=cfg["n_mc"],
+                    t_trans=cfg["t_trans"], t_win=cfg["t_win"],
+                    dt=cfg["dt"], record_var=cfg["record_var"],
+                    bimodal_thresh=cfg["bimodal_thresh"])
+                txt = _sb.format_report(system, p_res=res)
+                figs = self._a2_p_figs(res, cfg["bimodal_thresh"])
+            self.put(("codim", figs, txt))
+        except ValueError as exc:
+            self.put(("codim", [], f"[错误] {exc}"))
+        except Exception as exc:
+            import traceback
+            self.put(("codim", [],
+                      "[错误] " + traceback.format_exc(limit=4)))
+
+    def _a2_d_figs(self, res):
+        """A2 D-bifurcation: λ₁ 扫描曲线 + 变号区间/根标注。"""
+        p = np.asarray(res["scan_p"], float)
+        lam = np.asarray(res["scan_lam"], float)
+        fig, ax = plotting.new_fig()
+        ax.axhline(0.0, color="#888888", lw=0.8)
+        ax.plot(p, lam, "-o", ms=3, color="#1f77b4",
+                label=r"$\lambda_1(p)$")
+        if res["found"] and res["bracket"] is not None:
+            b = res["bracket"]
+            ax.axvspan(b[0], b[1], color="#ffd54f", alpha=0.35,
+                       label="变号区间")
+            if res["p_star"] is not None:
+                ax.axvline(res["p_star"], color="#d62728", ls="--", lw=1.2,
+                           label=f"$p^*={res['p_star']:.4g}$")
+        ax.set_xlabel(rf"Parameter ${res['param']}$")
+        ax.set_ylabel(r"$\lambda_1$")
+        ax.set_title(r"A2 · D-bifurcation ($\lambda_1$ vs $p$)", fontsize=11)
+        plotting.top_legend(ax, ncol=3, fontsize=8)
+        return [("A2 D-bifurcation λ₁", fig)]
+
+    def _a2_p_figs(self, res, thr):
+        """A2 P-bifurcation: 不变测度统计量曲线 + 阈值/候选标注。"""
+        p = np.asarray(res["p"], float)
+        s = np.asarray(res["stat_vals"], float)
+        stat = res["stat"]
+        fig, ax = plotting.new_fig()
+        ax.plot(p, s, "-o", ms=3, color="#2ca02c",
+                label=f"{stat}({res['record']})")
+        if stat == "bimodal":
+            ax.axhline(thr, color="#d62728", ls="--", lw=1.0,
+                       label="双峰阈值")
+        for c in res.get("candidates", []):
+            ax.axvline(float(c), color="#d62728", lw=1.0)
+        ax.set_xlabel(rf"Parameter ${res['param']}$")
+        ax.set_ylabel(stat)
+        ax.set_title("A2 · P-bifurcation (invariant measure statistic)",
+                     fontsize=11)
+        plotting.top_legend(ax, ncol=3, fontsize=8)
+        return [("A2 P-bifurcation", fig)]
 
     def run(self, kind):
         """A3 计算 l1 / A4 余维-2 扫描：解析系统后启后台线程"""

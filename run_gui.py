@@ -37,8 +37,9 @@ import numpy as np
 
 from dynanasys.parser import ODESystem, EquationParseError, scan_parameters
 from dynanasys import models
-from dynanasys.runner import AnalysisConfig, run_all, format_equilibria, \
-    kaplan_yorke_dimension, classify_lyapunov, parse_triple_spec
+from dynanasys.runner import AnalysisConfig, run_all, run_all_stochastic, \
+    format_equilibria, kaplan_yorke_dimension, classify_lyapunov, \
+    parse_triple_spec
 from dynanasys import engine
 from dynanasys import fengine, fractional
 from dynanasys import extra, plotting
@@ -588,6 +589,14 @@ class App(tk.Tk):
         self.sys.eq_text.delete("1.0", tk.END)
         self.sys.eq_text.insert("1.0", "\n".join(p.equations))
         self.sys.var_var.set(", ".join(p.variables))
+        # 依方程内容自动切换系统类型: 右端含 dW -> 随机; 否则维持/回退整数阶。
+        if any("dW" in e for e in p.equations):
+            self.sys.sys_kind.set("sde")
+        elif getattr(p, "alpha", 1.0) < 1.0:
+            self.sys.sys_kind.set("frac")
+        else:
+            self.sys.sys_kind.set("int")
+        self.sys.on_sys_kind()
         self.sys.alpha_var.set(f"{getattr(p, 'alpha', 1.0):g}")
         self.sys.ic_text.delete("1.0", tk.END)
         self.sys.ic_text.insert("1.0", ", ".join(f"{v:g}" for v in p.ic))
@@ -861,6 +870,10 @@ class App(tk.Tk):
             messagebox.showerror("变量错误", str(exc))
             return
         names = scan_parameters(eqs, varnames)
+        if self.sys.sys_kind.get() == "sde":
+            import re as _re
+            names = [n for n in names
+                     if not _re.fullmatch(r"dW\d*", n)]
         old = {k: v.get() for k, v in self.param_vars.items()} if keep_values else {}
         self._rebuild_param_entries(names, old)
         if names:
@@ -912,10 +925,19 @@ class App(tk.Tk):
             foreground="#064")
         self._refresh_choices()
         self._set_info(system.describe())
-        self._update_equilibria(system)
-        self._log(f"[解析] {system.dim} 维系统: " +
-                  " ; ".join(f"d{v}/dt={e}" for v, e in
-                             zip(system.variables, system.exprs)))
+        if hasattr(system, "n_noise"):
+            # 随机系统: sde.equilibria 是模块级函数, 这里不做平衡点展示
+            pass
+        else:
+            self._update_equilibria(system)
+        # 随机系统的表达式列表是 exprs_drift(噪声已剥离), 整数阶是 exprs
+        exprs = getattr(system, "exprs", None)
+        if exprs is None:
+            exprs = getattr(system, "exprs_drift", None)
+        if exprs is not None:
+            self._log(f"[解析] {system.dim} 维系统: " +
+                      " ; ".join(f"d{v}/dt={e}" for v, e in
+                                 zip(system.variables, exprs)))
         if system.param_names:
             self._log("[解析] 参数: " + ", ".join(
                 f"{p}={system.params[p]:g}" for p in system.param_names))
@@ -1434,7 +1456,9 @@ class App(tk.Tk):
         return out
 
     def _alpha_kw(self):
-        """读取「阶数 α」输入框; α=1(或空)时不覆盖方程左端写出的阶数"""
+        """读取「阶数 α」输入框; 仅分数阶生效, α=1(或空)时不覆盖方程左端"""
+        if self.sys.sys_kind.get() != "frac":
+            return {}
         txt = self.sys.alpha_var.get().strip()
         if not txt:
             return {}
@@ -1451,7 +1475,11 @@ class App(tk.Tk):
         if not eqs:
             raise EquationParseError("方程为空")
         varnames = self._get_varnames(len(eqs))
-        return ODESystem(eqs, variables=varnames, params=self._get_params(),
+        params = self._get_params()
+        if self.sys.sys_kind.get() == "sde":
+            from dynanasys.sde import StochasticSystem
+            return StochasticSystem(eqs, variables=varnames, params=params)
+        return ODESystem(eqs, variables=varnames, params=params,
                          **self._alpha_kw())
 
     def _fig_size_inch(self):
@@ -1626,6 +1654,10 @@ class App(tk.Tk):
             boxdim_vars=(self.boxdim_vars_var.get().strip() or None),
             boxdim_n_sizes=i(self.boxdim_nsizes_var, 14),
             boxdim_sat_frac=f(self.boxdim_sat_var, 0.35),
+            sd_method=self.sys.sd_method_var.get() or "em",
+            sd_n_mc=i(self.sys.sd_nmc_var, 20),
+            sd_seed=i(self.sys.sd_seed_var, 20260101),
+            sd_dt=f(self.sys.sd_dt_var, 0.005),
             outdir=self.analysis.outdir_var.get().strip() or self.analysis.DEFAULT_OUTDIR,
             save=self.analysis.save_var.get(),
             dpi=i(self.sys.dpi_var, 300),
@@ -1672,9 +1704,20 @@ class App(tk.Tk):
 
     def _worker(self, cfg):
         try:
-            figs, report, saved, data = run_all(
-                self.system, cfg, token=self.token, return_data=True,
-                log=lambda *a, **k: self.msgq.put(("log", " ".join(map(str, a)))))
+            # 随机系统走 SDE 专用编排; 整数阶/分数阶共用 run_all
+            if self.sys.sys_kind.get() == "sde":
+                # run_all_stochastic 不返回原始数据, 故补齐空 data 以便导出菜单
+                figs, report, saved = run_all_stochastic(
+                    self.system, cfg, token=self.token,
+                    log=lambda *a, **k: self.msgq.put(
+                        ("log", " ".join(map(str, a)))))
+                data = {"trajectories": None, "poincare": None,
+                        "lyapunov": None}
+            else:
+                figs, report, saved, data = run_all(
+                    self.system, cfg, token=self.token, return_data=True,
+                    log=lambda *a, **k: self.msgq.put(
+                        ("log", " ".join(map(str, a)))))
             for line in report:
                 self.msgq.put(("log", line))
             self.msgq.put(("done", figs, saved, data))

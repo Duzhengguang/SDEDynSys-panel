@@ -32,6 +32,7 @@ class SystemPanel(Panel):
     def __init__(self, app, parent):
         super().__init__(app, parent)
         self.build(parent)
+        self.on_sys_kind()          # 初始化 α 输入框的禁用态与随机面板隐藏
 
         # _example_dir 是 run_gui 的顶层函数, 惰性 import 避免循环依赖
         from run_gui import _example_dir
@@ -57,12 +58,69 @@ class SystemPanel(Panel):
         arow.pack(fill=tk.X, pady=(2, 0))
         ttk.Label(arow, text="阶数 α:").pack(side=tk.LEFT)
         self.alpha_var = tk.StringVar(value="1")
-        ttk.Entry(arow, textvariable=self.alpha_var, width=10).pack(
+        self.alpha_entry = ttk.Entry(arow, textvariable=self.alpha_var, width=10)
+        self.alpha_entry.pack(side=tk.LEFT, padx=4)
+        self.alpha_hint = ttk.Label(
+            arow,
+            text="(1 = 整数阶; 0<α<1 为分数阶 Caputo 系统。也可直接在方程"
+                 "左端写 D^0.9 x = ... / dx/dt^0.9 = ...)",
+            foreground="#666")
+        self.alpha_hint.pack(side=tk.LEFT)
+
+        # ---- 系统类型(整数阶 / 分数阶 / 随机系统) ----
+        # 三个互斥选项用 Radiobutton 表达; 默认整数阶。
+        # 选中"分数阶"才启用阶数 α 输入框; 选中"随机系统"展开随机专属设置。
+        trow = ttk.Frame(f)
+        trow.pack(fill=tk.X, pady=(8, 0))
+        ttk.Label(trow, text="系统类型:").pack(side=tk.LEFT)
+        # 初值必须是 Radiobutton 的 value("int"), 否则三个按钮都处于
+        # 未选中态(视觉上空白), 虽然走 else 分支行为碰巧正确。
+        self.sys_kind = tk.StringVar(value="int")
+        kinds = [("整数阶", "int"), ("分数阶", "frac"), ("随机系统", "sde")]
+        for text, val in kinds:
+            ttk.Radiobutton(trow, text=text, value=val,
+                            variable=self.sys_kind,
+                            command=self.on_sys_kind).pack(side=tk.LEFT,
+                                                           padx=(6, 0))
+
+        # ---- 随机系统专属设置(默认隐藏) ----
+        self.sde_frame = ttk.LabelFrame(f, text="随机系统设置 (SDE)")
+        self.sde_frame.pack(fill=tk.X, pady=(8, 0))
+        self.sde_frame.pack_forget()          # 初始隐藏
+
+        r1 = ttk.Frame(self.sde_frame)
+        r1.pack(fill=tk.X, pady=2)
+        ttk.Label(r1, text="积分方法:").pack(side=tk.LEFT)
+        self.sd_method_var = tk.StringVar(value="em")
+        self.sd_method_cb = ttk.Combobox(
+            r1, textvariable=self.sd_method_var, width=16, state="readonly",
+            values=("em", "milstein"))
+        self.sd_method_cb.pack(side=tk.LEFT, padx=4)
+        ttk.Label(r1, text="(em=Euler-Maruyama 强阶0.5; "
+                           "milstein=对角乘法噪声 强阶1.0)").pack(side=tk.LEFT)
+
+        r2 = ttk.Frame(self.sde_frame)
+        r2.pack(fill=tk.X, pady=2)
+        ttk.Label(r2, text="MC 轨道数:").pack(side=tk.LEFT)
+        self.sd_nmc_var = tk.StringVar(value="20")
+        ttk.Entry(r2, textvariable=self.sd_nmc_var, width=8).pack(
             side=tk.LEFT, padx=4)
-        ttk.Label(arow,
-                  text="(1 = 整数阶; 0<α<1 为分数阶 Caputo 系统。也可直接在方程"
-                       "左端写 D^0.9 x = ... / dx/dt^0.9 = ...)",
-                  foreground="#666").pack(side=tk.LEFT)
+        ttk.Label(r2, text="步长 dt:").pack(side=tk.LEFT, padx=(12, 0))
+        self.sd_dt_var = tk.StringVar(value="0.005")
+        ttk.Entry(r2, textvariable=self.sd_dt_var, width=8).pack(
+            side=tk.LEFT, padx=4)
+        ttk.Label(r2, text="随机种子:").pack(side=tk.LEFT, padx=(12, 0))
+        self.sd_seed_var = tk.StringVar(value="20260101")
+        ttk.Entry(r2, textvariable=self.sd_seed_var, width=10).pack(
+            side=tk.LEFT, padx=4)
+
+        ttk.Label(
+            self.sde_frame,
+            text="噪声写在方程右端:  + sigma*dW (加性) / + sigma*x*dW (乘性) / "
+                 "+ s1*dW1 + s2*dW2 (多通道); 圆圈记号 o 或 ∘ 表示 "
+                 "Stratonovich。参数表里的 sigma 即噪声强度。",
+            foreground="#666", wraplength=540, justify=tk.LEFT
+        ).pack(anchor=tk.W, pady=(4, 2))
 
         ttk.Label(f, text="参数取值:").pack(anchor=tk.W, pady=(8, 0))
         self.param_frame = ttk.Frame(f)
@@ -170,3 +228,30 @@ class SystemPanel(Panel):
                                relief=tk.FLAT, bg="#f6f6f6", fg="#8a1f1f")
         self.eq_info.pack(anchor=tk.W)   # 宽度随内容自适应, 不再横向撑满
         self.eq_info.configure(state=tk.DISABLED)
+
+    def on_sys_kind(self):
+        """系统类型切换: 分数阶才启用 α 输入框; 随机系统展开随机设置"""
+        kind = self.sys_kind.get()
+        if kind == "frac":
+            self.alpha_entry.config(state="normal")
+            self.alpha_entry.configure(foreground="#000")
+            self.alpha_hint.config(
+                text="(分数阶: 0<α<1, Caputo 导数 + PECE 积分。"
+                     "也可直接在方程左端写 D^0.9 x = ...)")
+        else:
+            # 整数阶/随机系统都把 α 固定为 1 并置灰, 避免误填
+            self.alpha_var.set("1")
+            self.alpha_entry.config(state="disabled")
+            if kind == "int":
+                self.alpha_hint.config(
+                    text="(整数阶。当前系统类型为整数阶, α 固定为 1。"
+                         "要分数阶请选上面的「分数阶」)")
+            else:
+                self.alpha_hint.config(
+                    text="(随机系统: 不确定性来自噪声, 阶数固定为 1。"
+                         "要分数阶随机系统请用方程左端 D^0.9 x = ...")
+        if kind == "sde":
+            self.sde_frame.pack(fill=tk.X, pady=(8, 0),
+                                after=self.alpha_hint.master)
+        else:
+            self.sde_frame.pack_forget()
