@@ -8,9 +8,9 @@
 
 ⚠️ 与 dynsys50 的差异（**不要照抄 1.0 的面板**）：
   · 有 `alpha_var`（分数阶阶次，1.0 无此控件）
-  · `plot_t0_var` / `plot_t1_var` / `ts_ypad_var`（时序图显示参数）
-    **仍在本页** —— dynsys50 已归位到基础分析页，dynsys60 未做。
-    这是版本差异，不在搬迁范围内。
+  · v3.20.0 起 `plot_t0_var` / `plot_t1_var` / `ts_ypad_var`（时序图显示参数）
+    已迁至「基础性分析」页的 AnalysisPanel（对齐 dynsys50/dyns60）。
+    trace 仍在本页 `t_end_var` 上注册，驱动 AnalysisPanel 的右端回填。
 
 共用依赖（`_grid_row` 等）本页**不用**；`on_parse` / `on_identify` 是
 全局动作（多页共用），故经 `self.app.` 调用。
